@@ -24,6 +24,7 @@ const GLib = imports.gi.GLib;
 const Mainloop = imports.mainloop;
 const ByteArray = imports.byteArray;
 const Settings = imports.ui.settings;
+const Clutter = imports.gi.Clutter;
 
 var _httpSession;
 if (Soup.MAJOR_VERSION === 2) {
@@ -46,29 +47,32 @@ ShowRemoteIPDesklet.prototype = {
         Desklet.Desklet.prototype._init.call(this, metadata, deskletId);
 
         this.settings = new Settings.DeskletSettings(this, metadata["uuid"], deskletId);
-
-        // account configs
         this.settings.bind("iptype", "iptype", () => this._do_updates(), null);
         this.settings.bind("font_size", "font_size", () => this._do_updates(), null);
 
         this.window = new St.BoxLayout({ vertical: true });
 
-        this.ip4_button = new St.Button({ style_class: "ip-button" });
-        this.ip4_button.connect("clicked", () => this._copy_ip4());
-        this.window.add(this.ip4_button);
+        this.ip4_label = new St.Label({ style_class: "ip-button", reactive: true, track_hover: true });
+        this.ip4_label.connect("button-release-event", (actor, event) => {
+            if (event.get_button() === 1 && !this._dragged)
+                this._copy_ip4();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this.window.add(this.ip4_label);
 
-        this.ip6_button = new St.Button({ style_class: "ip-button" });
-        this.ip6_button.connect("clicked", () => this._copy_ip6());
-        this.window.add(this.ip6_button);
+        this.ip6_label = new St.Label({ style_class: "ip-button", reactive: true, track_hover: true });
+        this.ip6_label.connect("button-release-event", (actor, event) => {
+            if (event.get_button() === 1 && !this._dragged)
+                this._copy_ip6();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this.window.add(this.ip6_label);
 
-        const refresh_button = new St.Button({ });
-        refresh_button.connect("clicked", () => this._do_updates());
-        const icon = new St.Icon({ style_class: "refresh-icon", icon_type: St.IconType.SYMBOLIC, icon_name: "view-refresh-symbolic", icon_size: 16 })
-        refresh_button.child = icon;
-        this.window.add(refresh_button);
+        // Track drag vs click: set _dragged=true when drag moves, reset on button-press
+        this.actor.connect("button-press-event", () => { this._dragged = false; });
+        this._draggable.connect("drag-begin", () => { this._dragged = true; });
 
         this.setContent(this.window);
-        this.setDraggable(true);
     },
 
     on_desklet_added_to_desktop: function() {
@@ -77,17 +81,13 @@ ShowRemoteIPDesklet.prototype = {
     },
 
     _copy_ip4: function() {
-        const ip4 = this.ip4_button.get_label();
-
         const clip = St.Clipboard.get_default();
-        clip.set_text(St.ClipboardType.CLIPBOARD, ip4);
+        clip.set_text(St.ClipboardType.CLIPBOARD, this.ip4_label.get_text());
     },
 
     _copy_ip6: function() {
-        const ip6 = this.ip6_button.get_label();
-
         const clip = St.Clipboard.get_default();
-        clip.set_text(St.ClipboardType.CLIPBOARD, ip6);
+        clip.set_text(St.ClipboardType.CLIPBOARD, this.ip6_label.get_text());
     },
 
     _tick: function() {
@@ -96,54 +96,43 @@ ShowRemoteIPDesklet.prototype = {
     },
 
     _do_updates: function() {
-        this.ip4_button.hide();
-        this.ip6_button.hide();
+        this.ip4_label.hide();
+        this.ip6_label.hide();
 
         if (["ipv4", "both"].includes(this.iptype)) {
-            this.ip4_button.show();
-            // this.ip4_button.set_label("kkk...");
-            this._update_ip("http://ipv4.icanhazip.com/", this.ip4_button);
+            this.ip4_label.show();
+            this._update_ip("http://ipv4.icanhazip.com/", this.ip4_label);
         }
         if (["ipv6", "both"].includes(this.iptype)) {
-            this.ip6_button.show();
-            // this.ip6_button.set_label(".kkk..");
-            this._update_ip("http://ipv6.icanhazip.com/", this.ip6_button);
+            this.ip6_label.show();
+            this._update_ip("http://ipv6.icanhazip.com/", this.ip6_label);
         }
     },
 
-    _update_ip: function(uri, button) {
-        this.ip4_button.style = `font-size: ${this.font_size}pt`;
-        this.ip6_button.style = `font-size: ${this.font_size}pt`;
+    _update_ip: function(uri, label) {
+        this.ip4_label.style = `font-size: ${this.font_size}pt`;
+        this.ip6_label.style = `font-size: ${this.font_size}pt`;
 
         let message = Soup.Message.new("GET", uri);
 
         if (Soup.MAJOR_VERSION === 2) {
             _httpSession.queue_message(message, (session, message) => {
                 if (message.status_code === 200) {
-                    let ip = message.response_body.data.toString();
-                    button.set_label(ip.replace("\n", ""));
+                    label.set_text(message.response_body.data.toString().replace("\n", ""));
                 } else {
-                    button.set_label(_("Unknown"));
+                    label.set_text(_("Unknown"));
                 }
             });
         } else {
             _httpSession.send_and_read_async(message, Soup.MessagePriority.NORMAL, null, (session, result) => {
                 if (message.get_status() === 200) {
                     const bytes = _httpSession.send_and_read_finish(result);
-                    const ip = ByteArray.toString(bytes.get_data());
-                    button.set_label(ip.replace("\n", ""));
+                    label.set_text(ByteArray.toString(bytes.get_data()).replace("\n", ""));
                     return;
                 }
-
-                button.set_label(_("Unknown"));
-            })
+                label.set_text(_("Unknown"));
+            });
         }
-    },
-
-    on_desklet_clicked: function(event) {
-        // this.ip4.set_text("Getting IP address..");
-        // this.ip6text.set_text("");
-        // this._do_updates();
     },
 
     on_desklet_removed: function() {
